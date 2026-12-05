@@ -35,7 +35,6 @@ function loadReviews(): Record<string, Review> {
 function App({ scenario }: { scenario: Scenario }) {
   const player = useRef<HTMLVideoElement>(null)
   const audio = useRef<{ context: AudioContext; output: GainNode }>(null)
-  const announced = useRef(new Set<string>())
   const deliveryPath = useRef<DeliveryMode>('simulation')
   const lastProgress = useRef(0)
   const [viewLive, setViewLive] = useState(false)
@@ -50,25 +49,27 @@ function App({ scenario }: { scenario: Scenario }) {
   const [mediaError, setMediaError] = useState('')
   const [replaying, setReplaying] = useState(false)
   const notifications = useNotifications(scenario)
+  const soundedPrompt = useRef(notifications.prompt)
   const { observation, events, state, reason, remaining } = evaluate(scenario, time)
   const { tone, icon } = stateStyle[state]
   const cameraAvailable = observation.cameraHealth === 'healthy'
   const incidents = viewLive ? (notifications.live?.incidents ?? {}) : notifications.simulation
   const combinedReviews = { ...reviews }
   for (const incident of Object.values(incidents)) {
-    if (incident.acknowledgment || viewLive) {
-      combinedReviews[incident.notice.id] = {
-        ...reviews[incident.notice.id],
-        acknowledged: Boolean(incident.acknowledgment),
-        acknowledgment: incident.acknowledgment,
-      }
+    combinedReviews[incident.notice.id] = {
+      ...reviews[incident.notice.id],
+      acknowledged: Boolean(incident.acknowledgment),
+      acknowledgment: incident.acknowledgment,
     }
   }
-  const activeAlerts = events.filter((event) => event.severity !== 'Information' && event.recoveredAt === undefined && !combinedReviews[event.id]?.acknowledged)
   const previewEvent = events.find(({ id }) => id === selectedId) ?? [...events].reverse().find(({ severity }) => severity !== 'Information')
   const prompt = notifications.prompt
   const promptIncident = prompt ? (prompt.live ? notifications.live?.incidents : notifications.simulation)?.[prompt.id] : undefined
-  const showPrompt = prompt && !promptIncident?.acknowledgment && promptIncident?.recoveredAt === undefined
+  const activeAlerts = events.filter((event) => event.severity !== 'Information' && event.recoveredAt === undefined
+    && (!combinedReviews[event.id]?.acknowledged || (prompt?.hasSavedDelivery && prompt.id === event.id)))
+  const showPrompt = prompt && (prompt.hasSavedDelivery
+    ? activeAlerts.some(({ id }) => id === prompt.id)
+    : !promptIncident?.acknowledgment && promptIncident?.recoveredAt === undefined)
 
   useEffect(() => {
     try {
@@ -91,9 +92,9 @@ function App({ scenario }: { scenario: Scenario }) {
   useEffect(() => {
     const channel = audio.current
     if (!sound || !soundReady || channel?.context.state !== 'running') return
-    if (!showPrompt || !prompt || prompt.notice.severity !== 'Urgent' || announced.current.has(prompt.id)) return
+    if (!showPrompt || !prompt || prompt.notice.severity !== 'Urgent' || soundedPrompt.current === prompt) return
     playChime(channel.context, channel.output, 'Attention')
-    announced.current.add(prompt.id)
+    soundedPrompt.current = prompt
   }, [prompt, showPrompt, sound, soundReady])
 
   async function unlockSound() {
@@ -125,13 +126,18 @@ function App({ scenario }: { scenario: Scenario }) {
     const before = lastProgress.current
     const current = video.currentTime
     lastProgress.current = current
-    if (!video.seeking && (!video.paused || video.ended) && current > before) {
+    if (!video.seeking && current > before) {
       const recent = evaluate(scenario, current).events
-      notifications.advance(recent, before, current, deliveryPath.current, reviews)
+      notifications.advance(recent, before, current, deliveryPath.current)
       const recovered = recent.filter((event) => event.recoveredAt !== undefined && event.recoveredAt > before)
       notifications.recoverObserved(recovered, viewLive)
     }
     if (video.ended) setArmed(false)
+    syncPlayer(video)
+  }
+
+  function syncSeek(video: HTMLVideoElement) {
+    lastProgress.current = video.currentTime
     syncPlayer(video)
   }
 
@@ -152,20 +158,19 @@ function App({ scenario }: { scenario: Scenario }) {
     if (video) {
       if (at > video.currentTime) notifications.recoverObserved(evaluate(scenario, at).events, viewLive)
       video.currentTime = at
-      lastProgress.current = video.currentTime
-      syncPlayer(video)
+      syncSeek(video)
     }
   }
 
-  function startAt(at: number, evidence = false, mode: DeliveryMode = 'simulation') {
+  function startAt(at: number, mode: DeliveryMode = 'simulation', focusEvidence = false) {
     notifications.dismiss()
     deliveryPath.current = mode
     setArmed(mode === 'live')
     if (mode !== 'off') setViewLive(mode === 'live')
-    setReplaying(evidence)
+    setReplaying(mode === 'off')
     seek(at)
     void play()
-    if (evidence) player.current?.scrollIntoView({ block: 'nearest' })
+    if (focusEvidence) player.current?.scrollIntoView({ block: 'nearest' })
   }
 
   function reset() {
@@ -177,7 +182,6 @@ function App({ scenario }: { scenario: Scenario }) {
     deliveryPath.current = 'simulation'
     setArmed(false)
     setViewLive(false)
-    announced.current.clear()
     setReplaying(false)
     setMediaError('')
   }
@@ -234,14 +238,14 @@ function App({ scenario }: { scenario: Scenario }) {
       </section>
 
       <div className="delivery-mode">
-        <span>{armed ? 'Live phone delivery armed' : viewLive ? 'Live delivery history · Playback delivery paused' : 'Simulated delivery · Telegram and SMS'}</span>
+        <span>{armed ? 'Live phone delivery armed' : viewLive ? 'Live delivery history · Playback delivery paused' : replaying ? 'Playback review · No new messages' : 'Simulated delivery · Telegram and SMS'}</span>
         {notifications.live?.liveAvailable && <div className="delivery-actions">
           {!viewLive && <button className="button secondary" onClick={() => {
             deliveryPath.current = 'off'
             setViewLive(true)
             notifications.dismiss()
           }}>Live history</button>}
-          <button className="button secondary" onClick={() => startAt(0, false, 'live')}><Icon name="send" size={16} /> Start live demo</button>
+          <button className="button secondary" onClick={() => startAt(0, 'live')}><Icon name="send" size={16} /> Start live demo</button>
         </div>}
       </div>
       <div className="monitor-grid">
@@ -260,10 +264,10 @@ function App({ scenario }: { scenario: Scenario }) {
               muted
               playsInline
               onTimeUpdate={(event) => trackPlayback(event.currentTarget)}
-              onSeeking={(event) => syncPlayer(event.currentTarget)}
-              onSeeked={(event) => syncPlayer(event.currentTarget)}
+              onSeeking={(event) => syncSeek(event.currentTarget)}
+              onSeeked={(event) => trackPlayback(event.currentTarget)}
               onPlay={(event) => syncPlayer(event.currentTarget)}
-              onPause={(event) => syncPlayer(event.currentTarget)}
+              onPause={(event) => trackPlayback(event.currentTarget)}
               onEnded={(event) => trackPlayback(event.currentTarget)}
               onError={() => setMediaError('The local sample video could not be loaded.')}
             />
@@ -273,10 +277,9 @@ function App({ scenario }: { scenario: Scenario }) {
           </div>
           <div className="player-controls">
             <button className="button primary playback-button" onClick={togglePlayback}><Icon name={playing ? 'pause' : 'play'} size={17} /> {playing ? 'Pause' : 'Play'}</button>
-            <button className="button secondary playback-button" onClick={() => startAt(0, false, 'off')}><Icon name="replay" size={17} /> Replay</button>
+            <button className="button secondary playback-button" onClick={() => startAt(0, 'off')}><Icon name="replay" size={17} /> Replay</button>
             <span className="timecode">{videoTime(time)}</span>
             <input className="seek" type="range" aria-label="Seek video" aria-valuetext={`${videoTime(time)} of ${videoTime(scenario.duration)}`} min="0" max={scenario.duration} step="0.1" value={time} onChange={(event) => {
-              setReplaying(false)
               if (deliveryPath.current === 'live') {
                 deliveryPath.current = 'off'
                 setArmed(false)
@@ -335,7 +338,7 @@ function App({ scenario }: { scenario: Scenario }) {
         </div>
       </div>
 
-      <ReviewPanel scenario={scenario} events={events} selectedId={selectedId} reviews={combinedReviews} onSelect={setSelectedId} onReplay={(at) => startAt(at, true, 'off')} onReview={updateReview} onAcknowledge={(id) => acknowledgeAlert(id, 'Dashboard')} notificationPanel={
+      <ReviewPanel scenario={scenario} events={events} selectedId={selectedId} reviews={combinedReviews} onSelect={setSelectedId} onReplay={(at) => startAt(at, 'off', true)} onReview={updateReview} onAcknowledge={(id) => acknowledgeAlert(id, 'Dashboard')} notificationPanel={
         <NotificationPanel incidents={incidents} live={viewLive} liveError={notifications.liveError} selectedId={selectedId}
           displayNotice={previewEvent ? noticeFor(previewEvent, scenario.room, scenario.home, notifications.timing.verificationSeconds) : undefined}
           now={notifications.now} escalationSeconds={notifications.timing.escalationSeconds}
@@ -349,14 +352,17 @@ function App({ scenario }: { scenario: Scenario }) {
           onDrill={() => {
             player.current?.pause()
             if (sound) void unlockSound()
-            notifications.simulateUnresolved()
+            return notifications.simulateUnresolved()
           }}
         />
       } />
     </main>
-    {showPrompt && prompt && <CaregiverPrompt key={prompt.id} notice={prompt.notice} incident={promptIncident} caregiver={scenario.caregiver}
+    {showPrompt && prompt && <CaregiverPrompt key={prompt.id} notice={prompt.notice} incident={promptIncident} caregiver={scenario.caregiver} hasSavedDelivery={prompt.hasSavedDelivery}
       phone={prompt.live ? notifications.live?.caregiverPhone ?? '' : ''}
-      onDismiss={notifications.dismiss} onAck={() => acknowledgeAlert(prompt.id, 'Dashboard', prompt.live)} />}
+      onDismiss={notifications.dismiss} onAck={() => {
+        acknowledgeAlert(prompt.id, 'Dashboard', prompt.live)
+        if (!prompt.live) notifications.dismiss()
+      }} />}
   </>
 }
 

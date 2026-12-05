@@ -42,6 +42,15 @@ export const simulatedChannels: Channels = {
   Backup: { Telegram: true, SMS: true },
 }
 
+export function simulationDrills(ledger: Ledger) {
+  return Object.values(ledger).filter(({ notice }) => notice.id === simulatedIncidentId || notice.id.startsWith(`${simulatedIncidentId}-`))
+}
+
+export function escalationPending(incident: Incident | undefined) {
+  return incident?.escalateAt !== undefined && !incident.acknowledgment && incident.recoveredAt === undefined
+    && !incident.deliveries.some(({ stage }) => stage === 'Backup')
+}
+
 export function noticeFor(event: CareEvent, room: string, home: string, verificationSeconds: number): Notice | undefined {
   if (event.kind === 'task') return
   const notifyAt = event.time + (event.kind === 'camera' || event.kind === 'conflict' ? verificationSeconds : 0)

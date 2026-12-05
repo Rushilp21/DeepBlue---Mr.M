@@ -73,7 +73,7 @@ Open [the local dashboard](http://127.0.0.1:5173/).
 
 1. Click **Caregiver leaves**. After the five-second grace period, the urgent chime plays, the panel shows **Message sent (simulated)** and **SMS sent (simulated)**, and a caregiver call prompt appears. Click **Call caregiver** to see the simulated call.
 2. Watch **Caregiver detected again** at **0:20**. Try **Replay evidence** and show that it adds no delivery receipts.
-3. Click **Simulate unresolved incident**. Wait eight seconds for the backup Telegram and SMS receipts. Click **Reset demo**, repeat the drill, and choose **I’m checking** before the deadline to cancel backup delivery.
+3. Click **Simulate unresolved incident**. Wait eight seconds for the backup Telegram and SMS receipts. Run the drill again and choose **I’m checking** before the deadline to cancel backup delivery.
 4. Use **Camera covered** and **Visitor enters** to show the quiet advisories. The camera reports **Cannot verify** immediately and sends its advisory only if the issue persists for three demo seconds.
 
 You can also click **Start demo** to play the whole clip in order.
@@ -87,6 +87,8 @@ You can also click **Start demo** to play the whole clip in order.
 | **0:54** | **Unexpected visitor** appears when three people are observed and two were expected. The caregiver remains verified. |
 
 Select a timeline entry to inspect the evidence or add a caregiver note. **Reset demo** clears the browser’s simulated receipts and saved reviews and rewinds the clip. Live delivery history stays on the local server to prevent duplicate sends.
+
+Use **Start demo** or **Caregiver leaves** to see the alert and call prompt again after a previous run or refresh. CareCircle shows any saved delivery receipts with the preview. **Replay** and **Replay evidence** review the footage without opening new alerts.
 
 ## Data and prototype scope
 

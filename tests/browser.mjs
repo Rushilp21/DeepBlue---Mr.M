@@ -91,6 +91,14 @@ try {
   await timeline.getByText(/I’m checking · Dashboard/).waitFor()
   assert.equal(Object.keys(await localLedger(page)).length, 3)
   assert.equal(await prompt.count(), 0)
+  const savedAlert = (await localLedger(page))['unattended-15']
+  await speedUp(page)
+  await click('Caregiver leaves')
+  await prompt.getByText('Demo preview · Showing saved delivery receipts.').waitFor()
+  await page.waitForFunction(() => window.testTones === 3)
+  await prompt.getByRole('button', { name: 'I’m checking' }).click()
+  await prompt.waitFor({ state: 'hidden' })
+  assert.deepEqual((await localLedger(page))['unattended-15'], savedAlert)
 
   await click('Reset demo')
   await click('Simulate unresolved incident')
@@ -101,13 +109,13 @@ try {
   const acknowledgedDrill = (await localLedger(page))['simulation-unresolved']
   assert.equal(acknowledgedDrill.deliveries.length, 2)
 
-  await click('Reset demo')
   await page.getByRole('button', { name: 'Alert sound' }).click()
   await click('Simulate unresolved incident')
   await notice.getByText('Backup Telegram', { exact: true }).waitFor({ timeout: 15000 })
   await notice.getByText('Backup SMS', { exact: true }).waitFor()
   const ledger = await localLedger(page)
-  assert.equal(ledger['simulation-unresolved'].deliveries.length, 4)
+  assert.deepEqual(ledger['simulation-unresolved'], acknowledgedDrill)
+  assert.equal(ledger['simulation-unresolved-2'].deliveries.length, 4)
   await dismiss()
   await page.setViewportSize({ width: 390, height: 844 })
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
@@ -141,7 +149,7 @@ try {
   await live.getByRole('button', { name: 'Replay evidence' }).click()
   await live.getByRole('region', { name: 'Event timeline' }).getByRole('button', { name: /Resident may be unattended/ }).waitFor()
   assert.deepEqual(actions, [{ action: 'open', id: 'unattended-15' }])
-  console.log('Chrome verified simulated Telegram/SMS, caregiver call prompt, advisory timing, sound, reviews, backup escalation, and explicit live playback with a mocked adapter.')
+  console.log('Chrome verified repeat-run alert prompts and sound after refresh, receipt deduplication, repeated backup drills, and explicit live playback with a mocked adapter.')
 } finally {
   await browser.close()
 }

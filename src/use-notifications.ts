@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { acknowledge, defaultTiming, noticesCrossed, openIncident, reserveEscalations, simulatedChannels, simulatedIncidentId, type Ack, type Channels, type Ledger, type Notice } from './notifications'
+import { acknowledge, defaultTiming, escalationPending, noticesCrossed, openIncident, reserveEscalations, simulatedChannels, simulatedIncidentId, simulationDrills, type Ack, type Channels, type Ledger, type Notice } from './notifications'
 import type { CareEvent, Scenario } from './rules'
 
 const STORAGE_KEY = 'carecircle.notifications.v1'
@@ -26,7 +26,7 @@ export function useNotifications(scenario: Scenario) {
   const local = useRef(simulation)
   const [live, setLive] = useState<Snapshot>()
   const [liveError, setLiveError] = useState('')
-  const [prompt, setPrompt] = useState<{ id: string; notice: Notice; live: boolean }>()
+  const [prompt, setPrompt] = useState<{ id: string; notice: Notice; live: boolean; hasSavedDelivery: boolean }>()
   const [now, setNow] = useState(Date.now)
   const sentLive = useRef(new Set<string>())
   const queue = useRef(Promise.resolve())
@@ -107,15 +107,15 @@ export function useNotifications(scenario: Scenario) {
   }
 
   function open(notice: Notice, mode: Exclude<DeliveryMode, 'off'>) {
+    const hasSavedDelivery = mode === 'simulation' && Boolean(local.current[notice.id])
     if (mode === 'live') {
       if (live?.incidents[notice.id] || sentLive.current.has(notice.id)) return
       sentLive.current.add(notice.id)
       actLive('open', notice.id)
-    } else {
-      if (local.current[notice.id]) return
+    } else if (!hasSavedDelivery) {
       changeSimulation((ledger) => Boolean(openIncident(ledger, notice, Date.now(), timing.escalationSeconds, simulatedChannels, true)))
     }
-    setPrompt({ id: notice.id, notice, live: mode === 'live' })
+    setPrompt({ id: notice.id, notice, live: mode === 'live', hasSavedDelivery })
   }
 
   function recoverObserved(events: CareEvent[], isLive: boolean) {
@@ -136,12 +136,10 @@ export function useNotifications(scenario: Scenario) {
     }
   }
 
-  function advance(events: CareEvent[], before: number, time: number, mode: DeliveryMode, reviews: Record<string, { acknowledged?: boolean }>) {
-    if (time <= before) return
-    if (mode !== 'off') {
-      for (const notice of noticesCrossed(events, before, time, scenario.room, scenario.home, timing.verificationSeconds)) {
-        if (mode === 'live' || !reviews[notice.id]?.acknowledged) open(notice, mode)
-      }
+  function advance(events: CareEvent[], before: number, time: number, mode: DeliveryMode) {
+    if (mode === 'off' || time <= before) return
+    for (const notice of noticesCrossed(events, before, time, scenario.room, scenario.home, timing.verificationSeconds)) {
+      open(notice, mode)
     }
   }
 
@@ -158,12 +156,17 @@ export function useNotifications(scenario: Scenario) {
   }
 
   function simulateUnresolved() {
+    const drills = simulationDrills(local.current)
+    if (drills.some(escalationPending)) return
+    const run = drills.length + 1
+    const id = run === 1 ? simulatedIncidentId : `${simulatedIncidentId}-${run}`
     open({
-      id: simulatedIncidentId, title: 'Unresolved unattended incident (drill)',
+      id, title: `Unresolved unattended incident (drill${run === 1 ? '' : ` ${run}`})`,
       reason: 'This practice alert stays open so you can test backup notification.',
       room: scenario.room, home: scenario.home, time: 15, notifyAt: 15, severity: 'Urgent',
       nextAction: 'Choose I’m checking to cancel the backup alert, or wait for the countdown.',
     }, 'simulation')
+    return id
   }
 
   function reset() {

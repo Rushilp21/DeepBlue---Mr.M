@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { CardHeading, Icon } from './icons'
-import { simulatedIncidentId, type Ack, type Delivery, type Incident, type Ledger, type Notice } from './notifications'
+import { escalationPending, simulationDrills, type Ack, type Delivery, type Incident, type Ledger, type Notice } from './notifications'
 import { demoClock } from './rules'
 
 function deliveryText(delivery: Delivery) {
@@ -22,15 +22,13 @@ export function ackText(acknowledgment: Ack) {
 export function NotificationPanel({ incidents, live, liveError, selectedId, displayNotice, now, escalationSeconds, hasBackup, soundEnabled, onTestSound, onAck, onDrill }: {
   incidents: Ledger; live: boolean; liveError: string; selectedId?: string; displayNotice?: Notice
   now: number; escalationSeconds: number; hasBackup: boolean; soundEnabled: boolean
-  onTestSound: () => void; onAck: (id: string, source: Ack['source']) => void; onDrill: () => void
+  onTestSound: () => void; onAck: (id: string, source: Ack['source']) => void; onDrill: () => string | undefined
 }) {
   const [chosen, setChosen] = useState<string>()
   const history = Object.values(incidents)
-  const drill = incidents[simulatedIncidentId]
   const incident = (chosen ? incidents[chosen] : undefined) ?? (selectedId ? incidents[selectedId] : undefined) ?? history.at(-1)
   const notice = incident?.notice ?? displayNotice
-  const waiting = incident?.escalateAt !== undefined && !incident.acknowledgment && incident.recoveredAt === undefined
-    && !incident.deliveries.some(({ stage }) => stage === 'Backup')
+  const waiting = escalationPending(incident)
   return <section className="card notification-card" aria-labelledby="notification-title">
     <div className="card-heading">
       <CardHeading icon="send" title="Family notification" id="notification-title" subtitle={live ? 'Live phone delivery' : 'Simulated delivery · Telegram and SMS'} />
@@ -67,22 +65,23 @@ export function NotificationPanel({ incidents, live, liveError, selectedId, disp
       </> : <p>Playback preview · No message sent.</p>}
     </div> : <p className="notification-empty">Telegram and SMS updates will appear here when an alert is raised.</p>}
     {!live && <div className="drill-controls">
-      <button className="button secondary" disabled={Boolean(drill)} onClick={() => {
-        setChosen(simulatedIncidentId)
-        onDrill()
+      <button className="button secondary" disabled={simulationDrills(incidents).some(escalationPending)} onClick={() => {
+        const id = onDrill()
+        if (id) setChosen(id)
       }}>Simulate unresolved incident</button>
-      <p>Practice backup delivery after {escalationSeconds} s. Reset the demo to run the drill again.</p>
+      <p>Practice backup delivery after {escalationSeconds} s or acknowledge before the countdown ends.</p>
     </div>}
   </section>
 }
 
-export function CaregiverPrompt({ notice, incident, caregiver, phone, onDismiss, onAck }: {
-  notice: Notice; incident?: Incident; caregiver: string; phone: string; onDismiss: () => void; onAck: () => void
+export function CaregiverPrompt({ notice, incident, caregiver, phone, hasSavedDelivery, onDismiss, onAck }: {
+  notice: Notice; incident?: Incident; caregiver: string; phone: string; hasSavedDelivery: boolean; onDismiss: () => void; onAck: () => void
 }) {
   const [called, setCalled] = useState(false)
   return <aside className={`caregiver-prompt ${notice.severity === 'Urgent' ? 'urgent' : ''}`} aria-label="Caregiver call prompt">
     <div className="prompt-heading"><strong>{notice.severity} · {notice.title}</strong><button className="button secondary" onClick={onDismiss} aria-label="Dismiss call prompt">×</button></div>
     <p>{notice.nextAction} Caregiver on shift · {caregiver}</p>
+    {hasSavedDelivery && <p>Demo preview · Showing saved delivery receipts.</p>}
     {incident && <ul className="prompt-receipts" aria-label="Primary delivery">
       {incident.deliveries.filter(({ stage }) => stage === 'Primary').map((delivery) => (
         <li key={delivery.channel}><Icon name={delivery.channel === 'Telegram' ? 'send' : 'message'} size={14} />
