@@ -1,0 +1,27 @@
+{
+  "home": "Maple House",
+  "resident": "Leela Rao",
+  "caregiver": "Maya Singh",
+  "family": "Anika Rao",
+  "residentId": "resident-01",
+  "caregiverId": "caregiver-01",
+  "duration": 60,
+  "absenceThreshold": 5,
+  "shift": { "start": "10:00 AM", "end": "2:00 PM" },
+  "break": { "start": 26, "end": 36 },
+  "observations": [
+    { "time": 0, "cameraHealth": "healthy", "residentVisible": true, "caregiverVisible": true, "bluetooth": "nearby", "doorEvent": null, "peopleCount": 2, "expectedPeopleCount": 2, "scheduledShift": true, "approvedBreak": false, "taskTap": null },
+    { "time": 10, "cameraHealth": "healthy", "residentVisible": true, "caregiverVisible": false, "bluetooth": "away", "doorEvent": "opened", "peopleCount": 1, "expectedPeopleCount": 2, "scheduledShift": true, "approvedBreak": false, "taskTap": null },
+    { "time": 12, "cameraHealth": "healthy", "residentVisible": true, "caregiverVisible": false, "bluetooth": "away", "doorEvent": null, "peopleCount": 1, "expectedPeopleCount": 2, "scheduledShift": true, "approvedBreak": false, "taskTap": null },
+    { "time": 20, "cameraHealth": "healthy", "residentVisible": true, "caregiverVisible": true, "bluetooth": "nearby", "doorEvent": "opened", "peopleCount": 2, "expectedPeopleCount": 2, "scheduledShift": true, "approvedBreak": false, "taskTap": null },
+    { "time": 22, "cameraHealth": "healthy", "residentVisible": true, "caregiverVisible": true, "bluetooth": "nearby", "doorEvent": null, "peopleCount": 2, "expectedPeopleCount": 2, "scheduledShift": true, "approvedBreak": false, "taskTap": null },
+    { "time": 26, "cameraHealth": "healthy", "residentVisible": true, "caregiverVisible": false, "bluetooth": "away", "doorEvent": "opened", "peopleCount": 1, "expectedPeopleCount": 1, "scheduledShift": true, "approvedBreak": true, "taskTap": null },
+    { "time": 28, "cameraHealth": "healthy", "residentVisible": true, "caregiverVisible": false, "bluetooth": "away", "doorEvent": null, "peopleCount": 1, "expectedPeopleCount": 1, "scheduledShift": true, "approvedBreak": true, "taskTap": null },
+    { "time": 36, "cameraHealth": "healthy", "residentVisible": true, "caregiverVisible": true, "bluetooth": "nearby", "doorEvent": "opened", "peopleCount": 2, "expectedPeopleCount": 2, "scheduledShift": true, "approvedBreak": false, "taskTap": "Meal check-in recorded" },
+    { "time": 38, "cameraHealth": "healthy", "residentVisible": true, "caregiverVisible": true, "bluetooth": "nearby", "doorEvent": null, "peopleCount": 2, "expectedPeopleCount": 2, "scheduledShift": true, "approvedBreak": false, "taskTap": null },
+    { "time": 42, "cameraHealth": "blocked", "residentVisible": null, "caregiverVisible": null, "bluetooth": "nearby", "doorEvent": null, "peopleCount": null, "expectedPeopleCount": 2, "scheduledShift": true, "approvedBreak": false, "taskTap": null },
+    { "time": 50, "cameraHealth": "healthy", "residentVisible": true, "caregiverVisible": true, "bluetooth": "nearby", "doorEvent": null, "peopleCount": 2, "expectedPeopleCount": 2, "scheduledShift": true, "approvedBreak": false, "taskTap": null },
+    { "time": 54, "cameraHealth": "healthy", "residentVisible": true, "caregiverVisible": true, "bluetooth": "nearby", "doorEvent": "opened", "peopleCount": 3, "expectedPeopleCount": 2, "scheduledShift": true, "approvedBreak": false, "taskTap": null },
+    { "time": 56, "cameraHealth": "healthy", "residentVisible": true, "caregiverVisible": true, "bluetooth": "nearby", "doorEvent": null, "peopleCount": 3, "expectedPeopleCount": 2, "scheduledShift": true, "approvedBreak": false, "taskTap": null }
+  ]
+}

@@ -1,0 +1,286 @@
+import { createRoot } from 'react-dom/client'
+import { useEffect, useRef, useState } from 'react'
+import { playChime } from './chime'
+import { CardHeading, Icon } from './icons'
+import { ReviewPanel } from './review'
+import { demoClock, evaluate, videoTime, type Review, type Scenario } from './rules'
+import './style.css'
+
+const STORAGE_KEY = 'carecircle.reviews.v1'
+const jumps = [
+  { name: 'Caregiver leaves', time: 8, icon: 'door' },
+  { name: 'Approved break', time: 24, icon: 'coffee' },
+  { name: 'Camera covered', time: 40, icon: 'camera' },
+  { name: 'Visitor enters', time: 52, icon: 'people' },
+] as const
+
+const stateStyle = {
+  'Verified present': { tone: 'good', icon: 'check' },
+  'Not detected': { tone: 'warn', icon: 'alert' },
+  'Approved break': { tone: 'info', icon: 'coffee' },
+  'Cannot verify': { tone: 'warn', icon: 'scan' },
+} as const
+
+function loadReviews(): Record<string, Review> {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
+  } catch {
+    return {}
+  }
+}
+
+function App({ scenario }: { scenario: Scenario }) {
+  const player = useRef<HTMLVideoElement>(null)
+  const audio = useRef<{ context: AudioContext; output: GainNode }>(null)
+  const announced = useRef(new Set<string>())
+  const [time, setTime] = useState(0)
+  const [playing, setPlaying] = useState(false)
+  const [sound, setSound] = useState(true)
+  const [soundReady, setSoundReady] = useState(false)
+  const [soundUnavailable, setSoundUnavailable] = useState(false)
+  const [selectedId, setSelectedId] = useState<string>()
+  const [reviews, setReviews] = useState(loadReviews)
+  const [mediaError, setMediaError] = useState('')
+  const [replaying, setReplaying] = useState(false)
+  const { observation, events, state, reason, remaining } = evaluate(scenario, time)
+  const { tone, icon } = stateStyle[state]
+  const obstructed = observation.cameraHealth === 'blocked'
+  const activeAlerts = events.filter((event) => event.severity !== 'Information' && event.recoveredAt === undefined && !reviews[event.id]?.acknowledged)
+
+  useEffect(() => {
+    try {
+      if (Object.keys(reviews).length) localStorage.setItem(STORAGE_KEY, JSON.stringify(reviews))
+      else localStorage.removeItem(STORAGE_KEY)
+    } catch {
+      // The review remains available for the current session if storage is disabled.
+    }
+  }, [reviews])
+
+  useEffect(() => () => {
+    if (audio.current) {
+      const { context } = audio.current
+      context.onstatechange = null
+      void context.close().catch(() => {})
+      audio.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    for (const id of announced.current) {
+      if (!activeAlerts.some((event) => event.id === id)) announced.current.delete(id)
+    }
+    const channel = audio.current
+    if (!sound || !soundReady || channel?.context.state !== 'running') return
+    for (const event of activeAlerts) {
+      if (announced.current.has(event.id)) continue
+      playChime(channel.context, channel.output, event.severity === 'Attention' ? 'Attention' : 'Advisory')
+      announced.current.add(event.id)
+    }
+  }, [activeAlerts, sound, soundReady])
+
+  async function unlockSound() {
+    try {
+      if (!audio.current) {
+        const context = new AudioContext()
+        const output = context.createGain()
+        output.connect(context.destination)
+        audio.current = { context, output }
+        context.onstatechange = () => setSoundReady(context.state === 'running')
+      }
+      const channel = audio.current
+      channel.output.gain.value = 1
+      await channel.context.resume()
+      setSoundReady(true)
+      setSoundUnavailable(false)
+      return channel
+    } catch {
+      setSoundUnavailable(true)
+    }
+  }
+
+  function syncPlayer(video: HTMLVideoElement) {
+    setTime(video.currentTime)
+    setPlaying(!video.paused && !video.ended)
+  }
+
+  async function play() {
+    if (sound) void unlockSound()
+    try {
+      await player.current?.play()
+      setMediaError('')
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        setMediaError('Playback could not start. Press Play to try again.')
+      }
+    }
+  }
+
+  function seek(at: number) {
+    const video = player.current
+    if (video) {
+      video.currentTime = at
+      syncPlayer(video)
+    }
+  }
+
+  function startAt(at: number, evidence = false) {
+    setReplaying(evidence)
+    seek(at)
+    void play()
+    if (evidence) player.current?.scrollIntoView({ block: 'nearest' })
+  }
+
+  function reset() {
+    player.current?.pause()
+    seek(0)
+    setSelectedId(undefined)
+    setReviews({})
+    announced.current.clear()
+    setReplaying(false)
+    setMediaError('')
+  }
+
+  function updateReview(id: string, update: (review: Review) => Review) {
+    setReviews((current) => ({ ...current, [id]: update(current[id] ?? {}) }))
+  }
+
+  function togglePlayback() {
+    if (player.current?.paused) void play()
+    else player.current?.pause()
+  }
+
+  return <>
+    <header className="app-header">
+      <div className="container app-bar">
+        <div className="identity">
+          <span className="brand-mark"><Icon name="heart" size={22} /></span>
+          <span className="brand-name">CareCircle</span>
+          <span className="brand-divider" />
+          <span className="home-name"><Icon name="home" size={16} /> {scenario.home}</span>
+        </div>
+        <div className="header-right">
+          <span className="simulation"><span /> Simulated footage and sensor data</span>
+          <span className="avatar" title={scenario.family} aria-label={scenario.family}>{scenario.family.split(' ').map((name) => name[0]).join('')}</span>
+        </div>
+      </div>
+    </header>
+    <main className="container dashboard">
+      <section className="page-heading">
+        <div>
+          <h1>Family dashboard</h1>
+          <p>Care at {scenario.home} <span>·</span> {scenario.resident}’s scheduled shift</p>
+        </div>
+        <div className="heading-actions">
+          <button className="button sound-button" aria-label="Alert sound" aria-pressed={sound} onClick={() => {
+            if (!sound) void unlockSound()
+            else if (audio.current) audio.current.output.gain.value = 0
+            setSound(!sound)
+          }}><Icon name={sound && !soundUnavailable ? 'bell' : 'muted'} size={17} /> <span>{soundUnavailable && sound ? 'Sound unavailable' : sound ? 'Sound on' : 'Sound off'}</span></button>
+          <button className="button secondary" onClick={reset}><Icon name="replay" size={16} /> Reset demo</button>
+          <button className="button primary" onClick={() => startAt(0)}><Icon name="play" size={17} /> Start demo</button>
+        </div>
+      </section>
+
+      <div className="monitor-grid">
+        <section className="card room-card" aria-labelledby="room-title">
+          <div className="card-heading room-heading">
+            <CardHeading icon="camera" title="Care room" id="room-title" subtitle="Sample footage" />
+            <span className={`camera-label ${obstructed ? 'obstructed' : ''}`}><span className={obstructed ? 'dot warn' : 'dot good'} /> {obstructed ? 'Camera obstructed' : 'Camera available'}</span>
+          </div>
+          <div className="video-wrap">
+            <video
+              ref={player}
+              aria-label="Simulated elder-care room video"
+              src="/demo/care-room.webm"
+              poster="/demo/care-room.webp"
+              preload="auto"
+              muted
+              playsInline
+              onTimeUpdate={(event) => syncPlayer(event.currentTarget)}
+              onSeeking={(event) => syncPlayer(event.currentTarget)}
+              onSeeked={(event) => syncPlayer(event.currentTarget)}
+              onPlay={(event) => syncPlayer(event.currentTarget)}
+              onPause={(event) => syncPlayer(event.currentTarget)}
+              onEnded={(event) => syncPlayer(event.currentTarget)}
+              onError={() => setMediaError('The local sample video could not be loaded.')}
+            />
+            <button className="video-hitbox" aria-label={playing ? 'Pause sample footage' : 'Play sample footage'} onClick={togglePlayback}><span><Icon name={playing ? 'pause' : 'play'} size={24} /></span></button>
+            {replaying && <span className="replay-label">Sample footage replay</span>}
+            {mediaError && <p className="media-error" role="alert">{mediaError}</p>}
+          </div>
+          <div className="player-controls">
+            <button className="button primary playback-button" onClick={togglePlayback}><Icon name={playing ? 'pause' : 'play'} size={17} /> {playing ? 'Pause' : 'Play'}</button>
+            <button className="button secondary playback-button" onClick={() => startAt(0)}><Icon name="replay" size={17} /> Replay</button>
+            <span className="timecode">{videoTime(time)}</span>
+            <input className="seek" type="range" aria-label="Seek video" aria-valuetext={`${videoTime(time)} of ${videoTime(scenario.duration)}`} min="0" max={scenario.duration} step="0.1" value={time} onChange={(event) => {
+              setReplaying(false)
+              if (sound && !soundReady) void unlockSound()
+              seek(event.currentTarget.valueAsNumber)
+            }} />
+            <span className="timecode muted">{videoTime(scenario.duration)}</span>
+          </div>
+          <div className="jump-bar">
+            <span className="small-label">Jump to</span>
+            <div className="jump-buttons">{jumps.map((jump, index) => (
+              <button className="jump" key={jump.name} aria-current={time >= jump.time && time < (jumps[index + 1]?.time ?? scenario.duration + 1) ? 'true' : undefined} onClick={() => startAt(jump.time)}><Icon name={jump.icon} size={16} /> {jump.name}</button>
+            ))}</div>
+          </div>
+        </section>
+
+        <div className="status-column">
+          <section className="card status-card" aria-labelledby="status-title">
+            <div className="card-heading">
+              <CardHeading icon="heart" title="Is the caregiver present?" id="status-title" subtitle={`${scenario.caregiver} · Scheduled caregiver`} />
+            </div>
+            <div className={`state-panel ${tone}`} aria-live="polite">
+              <span className="state-icon"><Icon name={icon} size={23} /></span>
+              <div><h3>{state}</h3><p>{reason}</p>
+                {remaining > 0 && <strong className="countdown">Checking presence · {remaining} s remaining</strong>}
+              </div>
+            </div>
+            <div className="shift-row">
+              <div><span>Scheduled shift</span><strong>{scenario.shift.start} – {scenario.shift.end}</strong></div>
+              <div><span>Demo clock</span><strong data-testid="demo-clock">{demoClock(time)}</strong></div>
+            </div>
+          </section>
+          {activeAlerts.length > 0 && <div className="active-alerts" aria-live="polite">
+            {activeAlerts.map((alert) => <button key={alert.id} className={`attention-banner ${alert.severity === 'Advisory' ? 'advisory' : ''}`} onClick={() => {
+              setSelectedId(alert.id)
+              document.getElementById('timeline-title')?.scrollIntoView({ block: 'center' })
+            }}>
+              <Icon name={alert.severity === 'Advisory' ? 'camera' : 'alert'} size={18} />
+              <span><strong>{alert.title}</strong><small>{demoClock(alert.time)} · {alert.severity} · Review event</small></span>
+              <Icon name="arrow" size={16} />
+            </button>)}
+          </div>}
+          <section className="card evidence-card" aria-labelledby="evidence-title">
+            <div className="card-heading">
+              <CardHeading icon="scan" title="Sensor evidence" id="evidence-title" subtitle={`${scenario.absenceThreshold}-second demo absence threshold`} />
+            </div>
+            <dl className="signals">
+              <div><dt><Icon name="camera" size={16} /> Camera health</dt><dd className={obstructed ? 'warn-text' : 'good-text'}>{obstructed ? 'Obstructed' : 'Healthy'}</dd></div>
+              <div><dt><Icon name="people" size={16} /> People in view</dt><dd>{observation.peopleCount === null ? 'Unavailable' : `${observation.peopleCount} observed / ${observation.expectedPeopleCount} expected`}</dd></div>
+              <div><dt><Icon name="bluetooth" size={16} /> Caregiver Bluetooth</dt><dd className={observation.bluetooth === 'nearby' ? 'good-text' : ''}>{observation.bluetooth === 'nearby' ? 'Nearby' : 'Away'}</dd></div>
+              <div><dt><Icon name="door" size={16} /> Door activity</dt><dd>{observation.doorEvent === 'opened' ? 'Door opened' : 'No recent activity'}</dd></div>
+              <div><dt><Icon name="coffee" size={16} /> Break status</dt><dd>{observation.approvedBreak ? `Approved until ${demoClock(scenario.break.end)}` : 'No active break'}</dd></div>
+            </dl>
+          </section>
+        </div>
+      </div>
+
+      <ReviewPanel scenario={scenario} events={events} selectedId={selectedId} reviews={reviews} onSelect={setSelectedId} onReplay={(at) => startAt(at, true)} onReview={updateReview} soundEnabled={sound} onTestSound={async () => {
+        const channel = await unlockSound()
+        if (channel?.output.gain.value) playChime(channel.context, channel.output, 'Attention')
+      }} />
+    </main>
+  </>
+}
+
+const root = createRoot(document.getElementById('root')!)
+fetch('/demo/scenario.json')
+  .then((response) => {
+    if (!response.ok) throw new Error('Scenario data unavailable')
+    return response.json() as Promise<Scenario>
+  })
+  .then((scenario) => root.render(<App scenario={scenario} />))
+  .catch(() => root.render(<main className="container dashboard"><h1>CareCircle</h1><p role="alert">The local scenario data could not be loaded. Reload the dashboard to try again.</p></main>))
