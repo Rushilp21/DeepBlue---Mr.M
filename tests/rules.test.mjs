@@ -40,7 +40,8 @@ test('conflicting camera and Bluetooth signals cannot verify presence', () => {
   const observations = [{ ...scenario.observations[0], bluetooth: 'away' }]
   const result = evaluate({ ...scenario, observations }, 8)
   assert.equal(result.state, 'Cannot verify')
-  assert.equal(result.events.length, 0)
+  assert.equal(result.events.length, 1)
+  assert.equal(result.events[0].kind, 'conflict')
 })
 
 test('visitor alert coexists with verified caregiver presence', () => {

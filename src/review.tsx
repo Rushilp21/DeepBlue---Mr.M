@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { CardHeading, Icon } from './icons'
+import { ackText } from './notification-panel'
 import { demoClock, type CareEvent, type Review, type Scenario } from './rules'
 
-const eventIcons = { unattended: 'alert', visitor: 'people', camera: 'camera', task: 'check' } as const
+const eventIcons = { unattended: 'alert', visitor: 'people', camera: 'camera', conflict: 'scan', task: 'check' } as const
 
 interface ReviewProps {
   scenario: Scenario
@@ -12,13 +13,12 @@ interface ReviewProps {
   onSelect: (id: string) => void
   onReplay: (at: number) => void
   onReview: (id: string, update: (review: Review) => Review) => void
-  soundEnabled: boolean
-  onTestSound: () => void
+  onAcknowledge: (id: string) => void
+  notificationPanel: ReactNode
 }
 
-export function ReviewPanel({ scenario, events, selectedId, reviews, onSelect, onReplay, onReview, soundEnabled, onTestSound }: ReviewProps) {
+export function ReviewPanel({ scenario, events, selectedId, reviews, onSelect, onReplay, onReview, onAcknowledge, notificationPanel }: ReviewProps) {
   const selected = events.find(({ id }) => id === selectedId) ?? events.at(-1)
-  const alert = selected && selected.severity !== 'Information' ? selected : [...events].reverse().find(({ severity }) => severity !== 'Information')
   const openAlerts = events.filter(({ severity, id }) => severity !== 'Information' && !reviews[id]?.acknowledged).length
   return <div className="review-grid">
     <section className="card timeline-card" aria-labelledby="timeline-title">
@@ -30,7 +30,7 @@ export function ReviewPanel({ scenario, events, selectedId, reviews, onSelect, o
         <li key={event.id}>
           <button className={`event-button ${selected?.id === event.id ? 'selected' : ''}`} aria-pressed={selected?.id === event.id} onClick={() => onSelect(event.id)}>
             <span className={`event-icon ${event.severity === 'Attention' ? 'warn-text' : 'good-text'}`}><Icon name={eventIcons[event.kind]} size={17} /></span>
-            <span className="event-name"><strong>{event.title}</strong><small>{demoClock(event.time)} · {event.severity}</small></span>
+            <span className="event-name"><strong>{event.title}</strong><small>{demoClock(event.time)} · {event.severity === 'Attention' ? 'Urgent' : event.severity}</small></span>
             <span className="event-meta">{reviews[event.id]?.acknowledged ? 'Acknowledged' : event.recoveredAt !== undefined ? 'Recovered' : event.severity !== 'Information' ? 'Needs review' : ''}</span>
             <Icon name="arrow" size={15} />
           </button>
@@ -44,24 +44,13 @@ export function ReviewPanel({ scenario, events, selectedId, reviews, onSelect, o
           onSelect(selected.id)
           onReplay(Math.max(0, selected.time - 3))
         }}
-        onAcknowledge={() => onReview(selected.id, (review) => ({ ...review, acknowledged: true }))}
+        onAcknowledge={() => onAcknowledge(selected.id)}
         onNote={(note) => onReview(selected.id, (review) => ({ ...review, notes: [...(review.notes ?? []), note] }))}
         caregiver={scenario.caregiver}
       />}
     </section>
     <div className="status-column">
-      <section className="card notification-card" aria-labelledby="notification-title">
-        <div className="card-heading">
-          <CardHeading icon="send" title="Family notification" id="notification-title" subtitle="Telegram preview · Simulated delivery" />
-          <button className="button secondary test-sound" disabled={!soundEnabled} onClick={onTestSound}><Icon name="bell" size={15} /> Test sound</button>
-        </div>
-        {alert ? <div className="message-bubble">
-          <span>CareCircle · {scenario.home}</span>
-          <strong>{alert.title}</strong>
-          <p>{alert.reason}</p>
-          <time>{demoClock(alert.time)}</time>
-        </div> : <p className="notification-empty">The first family alert will appear here.</p>}
-      </section>
+      {notificationPanel}
       <section className="card diary-card" aria-labelledby="diary-title">
         <div className="card-heading"><CardHeading icon="note" title="Daily check-in" id="diary-title" subtitle={`Sample diary · ${scenario.resident}`} /></div>
         <dl className="diary-grid">
@@ -102,13 +91,13 @@ function EventDetails({ event, review, onReplay, onAcknowledge, onNote, caregive
     <p>{event.reason}</p>
     <ul className="detail-evidence">{event.evidence.map((item) => <li key={item}>{item}</li>)}</ul>
     <div className="incident-status">
-      {event.recoveredAt !== undefined && <span className="good-text">Condition recovered · {demoClock(event.recoveredAt)}</span>}
-      <span>{review.acknowledged ? 'Family acknowledged' : 'Awaiting acknowledgment'}</span>
+      {event.recoveredAt !== undefined && <span className="good-text">{event.kind === 'unattended' ? 'Caregiver detected again' : 'Condition recovered'} · {demoClock(event.recoveredAt)}</span>}
+      <span>{review.acknowledgment ? ackText(review.acknowledgment) : review.acknowledged ? 'Family acknowledged' : 'Awaiting acknowledgment'}</span>
     </div>
     {review.notes?.map((note, index) => <div className="saved-note" key={index}><strong>{caregiver} · Caregiver note</strong><p>{note}</p></div>)}
     <div className="detail-actions">
       <button className="button secondary" onClick={onReplay} title="Replay the sample footage"><Icon name="replay" size={15} /> Replay evidence</button>
-      <button className="button confirm" disabled={review.acknowledged} onClick={onAcknowledge}><Icon name="check" size={16} /> {review.acknowledged ? 'Acknowledged' : 'Acknowledge'}</button>
+      <button className="button confirm" disabled={review.acknowledged} onClick={onAcknowledge}><Icon name="check" size={16} /> {review.acknowledged ? 'Acknowledged' : 'I’m checking'}</button>
       <button className="button secondary" aria-expanded={addingNote} onClick={() => setAddingNote(!addingNote)}><Icon name="plus" size={16} /> Add caregiver note</button>
     </div>
     {addingNote && <form className="note-form" onSubmit={saveNote}>

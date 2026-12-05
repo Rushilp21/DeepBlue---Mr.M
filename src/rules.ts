@@ -1,6 +1,6 @@
 export interface Observation {
   time: number
-  cameraHealth: 'healthy' | 'blocked'
+  cameraHealth: 'healthy' | 'blocked' | 'offline'
   residentVisible: boolean | null
   caregiverVisible: boolean | null
   bluetooth: 'nearby' | 'away'
@@ -14,6 +14,7 @@ export interface Observation {
 
 export interface Scenario {
   home: string
+  room: string
   resident: string
   caregiver: string
   family: string
@@ -25,7 +26,7 @@ export interface Scenario {
 }
 
 type PresenceState = 'Verified present' | 'Not detected' | 'Approved break' | 'Cannot verify'
-export type EventKind = 'unattended' | 'visitor' | 'camera' | 'task'
+export type EventKind = 'unattended' | 'visitor' | 'camera' | 'conflict' | 'task'
 
 export interface CareEvent {
   id: string
@@ -40,6 +41,7 @@ export interface CareEvent {
 
 export interface Review {
   acknowledged?: boolean
+  acknowledgment?: { at: number; source: 'Dashboard' | 'Telegram' | 'Phone preview' }
   notes?: string[]
 }
 
@@ -56,7 +58,7 @@ export function videoTime(seconds: number) {
 }
 
 function presence(row: Observation): PresenceState {
-  if (row.cameraHealth === 'blocked' || row.caregiverVisible === null) return 'Cannot verify'
+  if (row.cameraHealth !== 'healthy' || row.caregiverVisible === null) return 'Cannot verify'
   if (row.caregiverVisible !== (row.bluetooth === 'nearby')) return 'Cannot verify'
   if (row.approvedBreak) return 'Approved break'
   return row.caregiverVisible ? 'Verified present' : 'Not detected'
@@ -73,7 +75,7 @@ export function evaluate(scenario: Scenario, videoSeconds: number) {
   let absenceStart: number | undefined
   let unattended: CareEvent | undefined
   let visitor: CareEvent | undefined
-  let camera: CareEvent | undefined
+  let verification: CareEvent | undefined
 
   function record(kind: EventKind, at: number, details: Omit<CareEvent, 'id' | 'kind' | 'time'>) {
     const event = { id: `${kind}-${at}`, kind, time: at, ...details }
@@ -104,17 +106,13 @@ export function evaluate(scenario: Scenario, videoSeconds: number) {
     }
     recordAbsence(row.time, true)
 
-    if (row.cameraHealth === 'blocked' && !camera) {
-      camera = record('camera', row.time, {
-        title: 'Camera feed obstructed',
-        reason: 'Visual observations are unavailable while the camera feed is obstructed.',
-        evidence: ['Camera health reported an obstruction', `Caregiver Bluetooth ${row.bluetooth}`],
-        severity: 'Advisory',
-      })
+    const verificationIssue = verificationEvidence(row)
+    if (verification && verification.title !== verificationIssue?.title) {
+      verification.recoveredAt = row.time
+      verification = undefined
     }
-    if (row.cameraHealth === 'healthy' && camera) {
-      camera.recoveredAt = row.time
-      camera = undefined
+    if (verificationIssue && !verification) {
+      verification = record(verificationIssue.kind, row.time, verificationIssue)
     }
 
     if (row.cameraHealth === 'healthy' && row.peopleCount !== null) {
@@ -127,7 +125,7 @@ export function evaluate(scenario: Scenario, videoSeconds: number) {
           title: 'Unexpected visitor',
           reason: `${row.peopleCount} people were observed and ${row.expectedPeopleCount} were expected. The visitor’s identity is unknown.`,
           evidence: [`Camera observed ${row.peopleCount} people · ${row.expectedPeopleCount} expected`, 'Door opened'],
-          severity: 'Attention',
+          severity: 'Advisory',
         })
       }
     }
@@ -148,9 +146,24 @@ export function evaluate(scenario: Scenario, videoSeconds: number) {
     'Verified present': 'The caregiver is visible on the camera and their Bluetooth signal is nearby.',
     'Not detected': 'The caregiver is out of view and their Bluetooth signal is away.',
     'Approved break': `The caregiver is on an approved break until ${demoClock(scenario.break.end)}.`,
-    'Cannot verify': current.cameraHealth === 'blocked'
-      ? 'Camera feed obstructed. Visual observations are unavailable.'
-      : 'The camera and caregiver Bluetooth signals do not agree.',
+    'Cannot verify': verificationEvidence(current)?.reason ?? 'Caregiver observations are unavailable.',
   }
   return { state, remaining, reason: reasons[state], observation: current, events }
+}
+
+function verificationEvidence(row: Observation): (Pick<CareEvent, 'title' | 'reason' | 'evidence' | 'severity'> & { kind: 'camera' | 'conflict' }) | undefined {
+  if (presence(row) !== 'Cannot verify') return
+  const title = row.cameraHealth === 'blocked' ? 'Camera feed obstructed'
+    : row.cameraHealth === 'offline' ? 'Camera offline'
+      : row.caregiverVisible === null ? 'Camera observation unavailable'
+        : 'Caregiver signals disagree'
+  return {
+    kind: row.cameraHealth === 'healthy' && row.caregiverVisible !== null ? 'conflict' : 'camera',
+    title,
+    reason: title === 'Caregiver signals disagree'
+      ? 'The camera and caregiver Bluetooth signals do not agree.'
+      : `${title}. Visual observations are unavailable.`,
+    evidence: [title, `Caregiver Bluetooth ${row.bluetooth}`],
+    severity: 'Advisory',
+  }
 }

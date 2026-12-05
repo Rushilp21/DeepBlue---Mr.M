@@ -2,8 +2,11 @@ import { createRoot } from 'react-dom/client'
 import { useEffect, useRef, useState } from 'react'
 import { playChime } from './chime'
 import { CardHeading, Icon } from './icons'
+import { CaregiverPrompt, NotificationPanel } from './notification-panel'
+import { noticeFor, type Ack } from './notifications'
 import { ReviewPanel } from './review'
 import { demoClock, evaluate, videoTime, type Review, type Scenario } from './rules'
+import { useNotifications, type DeliveryMode } from './use-notifications'
 import './style.css'
 
 const STORAGE_KEY = 'carecircle.reviews.v1'
@@ -33,6 +36,10 @@ function App({ scenario }: { scenario: Scenario }) {
   const player = useRef<HTMLVideoElement>(null)
   const audio = useRef<{ context: AudioContext; output: GainNode }>(null)
   const announced = useRef(new Set<string>())
+  const deliveryPath = useRef<DeliveryMode>('simulation')
+  const lastProgress = useRef(0)
+  const [viewLive, setViewLive] = useState(false)
+  const [armed, setArmed] = useState(false)
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [sound, setSound] = useState(true)
@@ -42,10 +49,26 @@ function App({ scenario }: { scenario: Scenario }) {
   const [reviews, setReviews] = useState(loadReviews)
   const [mediaError, setMediaError] = useState('')
   const [replaying, setReplaying] = useState(false)
+  const notifications = useNotifications(scenario)
   const { observation, events, state, reason, remaining } = evaluate(scenario, time)
   const { tone, icon } = stateStyle[state]
-  const obstructed = observation.cameraHealth === 'blocked'
-  const activeAlerts = events.filter((event) => event.severity !== 'Information' && event.recoveredAt === undefined && !reviews[event.id]?.acknowledged)
+  const cameraAvailable = observation.cameraHealth === 'healthy'
+  const incidents = viewLive ? (notifications.live?.incidents ?? {}) : notifications.simulation
+  const combinedReviews = { ...reviews }
+  for (const incident of Object.values(incidents)) {
+    if (incident.acknowledgment || viewLive) {
+      combinedReviews[incident.notice.id] = {
+        ...reviews[incident.notice.id],
+        acknowledged: Boolean(incident.acknowledgment),
+        acknowledgment: incident.acknowledgment,
+      }
+    }
+  }
+  const activeAlerts = events.filter((event) => event.severity !== 'Information' && event.recoveredAt === undefined && !combinedReviews[event.id]?.acknowledged)
+  const previewEvent = events.find(({ id }) => id === selectedId) ?? [...events].reverse().find(({ severity }) => severity !== 'Information')
+  const prompt = notifications.prompt
+  const promptIncident = prompt ? (prompt.live ? notifications.live?.incidents : notifications.simulation)?.[prompt.id] : undefined
+  const showPrompt = prompt && !promptIncident?.acknowledgment && promptIncident?.recoveredAt === undefined
 
   useEffect(() => {
     try {
@@ -66,17 +89,12 @@ function App({ scenario }: { scenario: Scenario }) {
   }, [])
 
   useEffect(() => {
-    for (const id of announced.current) {
-      if (!activeAlerts.some((event) => event.id === id)) announced.current.delete(id)
-    }
     const channel = audio.current
     if (!sound || !soundReady || channel?.context.state !== 'running') return
-    for (const event of activeAlerts) {
-      if (announced.current.has(event.id)) continue
-      playChime(channel.context, channel.output, event.severity === 'Attention' ? 'Attention' : 'Advisory')
-      announced.current.add(event.id)
-    }
-  }, [activeAlerts, sound, soundReady])
+    if (!showPrompt || !prompt || prompt.notice.severity !== 'Urgent' || announced.current.has(prompt.id)) return
+    playChime(channel.context, channel.output, 'Attention')
+    announced.current.add(prompt.id)
+  }, [prompt, showPrompt, sound, soundReady])
 
   async function unlockSound() {
     try {
@@ -103,6 +121,20 @@ function App({ scenario }: { scenario: Scenario }) {
     setPlaying(!video.paused && !video.ended)
   }
 
+  function trackPlayback(video: HTMLVideoElement) {
+    const before = lastProgress.current
+    const current = video.currentTime
+    lastProgress.current = current
+    if (!video.seeking && (!video.paused || video.ended) && current > before) {
+      const recent = evaluate(scenario, current).events
+      notifications.advance(recent, before, current, deliveryPath.current, reviews)
+      const recovered = recent.filter((event) => event.recoveredAt !== undefined && event.recoveredAt > before)
+      notifications.recoverObserved(recovered, viewLive)
+    }
+    if (video.ended) setArmed(false)
+    syncPlayer(video)
+  }
+
   async function play() {
     if (sound) void unlockSound()
     try {
@@ -118,12 +150,18 @@ function App({ scenario }: { scenario: Scenario }) {
   function seek(at: number) {
     const video = player.current
     if (video) {
+      if (at > video.currentTime) notifications.recoverObserved(evaluate(scenario, at).events, viewLive)
       video.currentTime = at
+      lastProgress.current = video.currentTime
       syncPlayer(video)
     }
   }
 
-  function startAt(at: number, evidence = false) {
+  function startAt(at: number, evidence = false, mode: DeliveryMode = 'simulation') {
+    notifications.dismiss()
+    deliveryPath.current = mode
+    setArmed(mode === 'live')
+    if (mode !== 'off') setViewLive(mode === 'live')
     setReplaying(evidence)
     seek(at)
     void play()
@@ -135,6 +173,10 @@ function App({ scenario }: { scenario: Scenario }) {
     seek(0)
     setSelectedId(undefined)
     setReviews({})
+    notifications.reset()
+    deliveryPath.current = 'simulation'
+    setArmed(false)
+    setViewLive(false)
     announced.current.clear()
     setReplaying(false)
     setMediaError('')
@@ -142,6 +184,16 @@ function App({ scenario }: { scenario: Scenario }) {
 
   function updateReview(id: string, update: (review: Review) => Review) {
     setReviews((current) => ({ ...current, [id]: update(current[id] ?? {}) }))
+  }
+
+  function acknowledgeAlert(id: string, source: Ack['source'], isLive = viewLive) {
+    const serverIncident = isLive && (Boolean(notifications.live?.incidents[id]) || prompt?.id === id)
+    notifications.ack(id, source, serverIncident)
+    if (!serverIncident) {
+      updateReview(id, (review) => ({
+        ...review, acknowledged: true, acknowledgment: review.acknowledgment ?? { at: Date.now(), source },
+      }))
+    }
   }
 
   function togglePlayback() {
@@ -175,17 +227,28 @@ function App({ scenario }: { scenario: Scenario }) {
             if (!sound) void unlockSound()
             else if (audio.current) audio.current.output.gain.value = 0
             setSound(!sound)
-          }}><Icon name={sound && !soundUnavailable ? 'bell' : 'muted'} size={17} /> <span>{soundUnavailable && sound ? 'Sound unavailable' : sound ? 'Sound on' : 'Sound off'}</span></button>
+          }}><Icon name={sound && !soundUnavailable ? 'bell' : 'muted'} size={17} /> <span>{soundUnavailable && sound ? 'Sound unavailable' : sound ? 'Sound on' : 'Enable sound'}</span></button>
           <button className="button secondary" onClick={reset}><Icon name="replay" size={16} /> Reset demo</button>
           <button className="button primary" onClick={() => startAt(0)}><Icon name="play" size={17} /> Start demo</button>
         </div>
       </section>
 
+      <div className="delivery-mode">
+        <span>{armed ? 'Live phone delivery armed' : viewLive ? 'Live delivery history · Playback delivery paused' : 'Simulated delivery · Telegram and SMS'}</span>
+        {notifications.live?.liveAvailable && <div className="delivery-actions">
+          {!viewLive && <button className="button secondary" onClick={() => {
+            deliveryPath.current = 'off'
+            setViewLive(true)
+            notifications.dismiss()
+          }}>Live history</button>}
+          <button className="button secondary" onClick={() => startAt(0, false, 'live')}><Icon name="send" size={16} /> Start live demo</button>
+        </div>}
+      </div>
       <div className="monitor-grid">
         <section className="card room-card" aria-labelledby="room-title">
           <div className="card-heading room-heading">
             <CardHeading icon="camera" title="Care room" id="room-title" subtitle="Sample footage" />
-            <span className={`camera-label ${obstructed ? 'obstructed' : ''}`}><span className={obstructed ? 'dot warn' : 'dot good'} /> {obstructed ? 'Camera obstructed' : 'Camera available'}</span>
+            <span className={`camera-label ${cameraAvailable ? '' : 'obstructed'}`}><span className={cameraAvailable ? 'dot good' : 'dot warn'} /> {cameraAvailable ? 'Camera available' : observation.cameraHealth === 'offline' ? 'Camera offline' : 'Camera obstructed'}</span>
           </div>
           <div className="video-wrap">
             <video
@@ -196,12 +259,12 @@ function App({ scenario }: { scenario: Scenario }) {
               preload="auto"
               muted
               playsInline
-              onTimeUpdate={(event) => syncPlayer(event.currentTarget)}
+              onTimeUpdate={(event) => trackPlayback(event.currentTarget)}
               onSeeking={(event) => syncPlayer(event.currentTarget)}
               onSeeked={(event) => syncPlayer(event.currentTarget)}
               onPlay={(event) => syncPlayer(event.currentTarget)}
               onPause={(event) => syncPlayer(event.currentTarget)}
-              onEnded={(event) => syncPlayer(event.currentTarget)}
+              onEnded={(event) => trackPlayback(event.currentTarget)}
               onError={() => setMediaError('The local sample video could not be loaded.')}
             />
             <button className="video-hitbox" aria-label={playing ? 'Pause sample footage' : 'Play sample footage'} onClick={togglePlayback}><span><Icon name={playing ? 'pause' : 'play'} size={24} /></span></button>
@@ -210,11 +273,15 @@ function App({ scenario }: { scenario: Scenario }) {
           </div>
           <div className="player-controls">
             <button className="button primary playback-button" onClick={togglePlayback}><Icon name={playing ? 'pause' : 'play'} size={17} /> {playing ? 'Pause' : 'Play'}</button>
-            <button className="button secondary playback-button" onClick={() => startAt(0)}><Icon name="replay" size={17} /> Replay</button>
+            <button className="button secondary playback-button" onClick={() => startAt(0, false, 'off')}><Icon name="replay" size={17} /> Replay</button>
             <span className="timecode">{videoTime(time)}</span>
             <input className="seek" type="range" aria-label="Seek video" aria-valuetext={`${videoTime(time)} of ${videoTime(scenario.duration)}`} min="0" max={scenario.duration} step="0.1" value={time} onChange={(event) => {
               setReplaying(false)
-              if (sound && !soundReady) void unlockSound()
+              if (deliveryPath.current === 'live') {
+                deliveryPath.current = 'off'
+                setArmed(false)
+              }
+              notifications.dismiss()
               seek(event.currentTarget.valueAsNumber)
             }} />
             <span className="timecode muted">{videoTime(scenario.duration)}</span>
@@ -249,7 +316,7 @@ function App({ scenario }: { scenario: Scenario }) {
               document.getElementById('timeline-title')?.scrollIntoView({ block: 'center' })
             }}>
               <Icon name={alert.severity === 'Advisory' ? 'camera' : 'alert'} size={18} />
-              <span><strong>{alert.title}</strong><small>{demoClock(alert.time)} · {alert.severity} · Review event</small></span>
+              <span><strong>{alert.title}</strong><small>{demoClock(alert.time)} · {alert.severity === 'Attention' ? 'Urgent' : 'Advisory'} · Review event</small></span>
               <Icon name="arrow" size={16} />
             </button>)}
           </div>}
@@ -258,7 +325,7 @@ function App({ scenario }: { scenario: Scenario }) {
               <CardHeading icon="scan" title="Sensor evidence" id="evidence-title" subtitle={`${scenario.absenceThreshold}-second demo absence threshold`} />
             </div>
             <dl className="signals">
-              <div><dt><Icon name="camera" size={16} /> Camera health</dt><dd className={obstructed ? 'warn-text' : 'good-text'}>{obstructed ? 'Obstructed' : 'Healthy'}</dd></div>
+              <div><dt><Icon name="camera" size={16} /> Camera health</dt><dd className={cameraAvailable ? 'good-text' : 'warn-text'}>{cameraAvailable ? 'Healthy' : observation.cameraHealth === 'offline' ? 'Offline' : 'Obstructed'}</dd></div>
               <div><dt><Icon name="people" size={16} /> People in view</dt><dd>{observation.peopleCount === null ? 'Unavailable' : `${observation.peopleCount} observed / ${observation.expectedPeopleCount} expected`}</dd></div>
               <div><dt><Icon name="bluetooth" size={16} /> Caregiver Bluetooth</dt><dd className={observation.bluetooth === 'nearby' ? 'good-text' : ''}>{observation.bluetooth === 'nearby' ? 'Nearby' : 'Away'}</dd></div>
               <div><dt><Icon name="door" size={16} /> Door activity</dt><dd>{observation.doorEvent === 'opened' ? 'Door opened' : 'No recent activity'}</dd></div>
@@ -268,11 +335,28 @@ function App({ scenario }: { scenario: Scenario }) {
         </div>
       </div>
 
-      <ReviewPanel scenario={scenario} events={events} selectedId={selectedId} reviews={reviews} onSelect={setSelectedId} onReplay={(at) => startAt(at, true)} onReview={updateReview} soundEnabled={sound} onTestSound={async () => {
-        const channel = await unlockSound()
-        if (channel?.output.gain.value) playChime(channel.context, channel.output, 'Attention')
-      }} />
+      <ReviewPanel scenario={scenario} events={events} selectedId={selectedId} reviews={combinedReviews} onSelect={setSelectedId} onReplay={(at) => startAt(at, true, 'off')} onReview={updateReview} onAcknowledge={(id) => acknowledgeAlert(id, 'Dashboard')} notificationPanel={
+        <NotificationPanel incidents={incidents} live={viewLive} liveError={notifications.liveError} selectedId={selectedId}
+          displayNotice={previewEvent ? noticeFor(previewEvent, scenario.room, scenario.home, notifications.timing.verificationSeconds) : undefined}
+          now={notifications.now} escalationSeconds={notifications.timing.escalationSeconds}
+          hasBackup={!viewLive || Boolean(notifications.live?.channels.Backup.Telegram || notifications.live?.channels.Backup.SMS)}
+          soundEnabled={sound}
+          onTestSound={async () => {
+            const channel = await unlockSound()
+            if (channel?.output.gain.value) playChime(channel.context, channel.output, 'Attention')
+          }}
+          onAck={(id, source) => acknowledgeAlert(id, source)}
+          onDrill={() => {
+            player.current?.pause()
+            if (sound) void unlockSound()
+            notifications.simulateUnresolved()
+          }}
+        />
+      } />
     </main>
+    {showPrompt && prompt && <CaregiverPrompt key={prompt.id} notice={prompt.notice} incident={promptIncident} caregiver={scenario.caregiver}
+      phone={prompt.live ? notifications.live?.caregiverPhone ?? '' : ''}
+      onDismiss={notifications.dismiss} onAck={() => acknowledgeAlert(prompt.id, 'Dashboard', prompt.live)} />}
   </>
 }
 

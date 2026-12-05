@@ -147,6 +147,30 @@ video { display: block; width: 100%; aspect-ratio: 16 / 9; }
 .notification-empty { margin: 0 15px 15px; padding: 12px; font-size: 13px; background: var(--inset); color: var(--muted); border-radius: 8px; }
 .test-sound { min-height: 34px; padding-inline: 8px; font-size: 12px; }
 .test-sound:disabled { opacity: .55; }
+.delivery-mode { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: -7px 0 13px; padding: 8px 12px; background: var(--accent-soft); border: 1px solid #d6defa; border-radius: 10px; font-size: 13px; font-weight: 650; color: var(--accent-dark); }
+.delivery-mode .button { min-height: 34px; }
+.delivery-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.delivery-picker { display: grid; gap: 4px; margin: 0 15px 10px; font-size: 12px; color: var(--muted); }
+.delivery-picker select { width: 100%; border: 1px solid #c8d5ec; border-radius: 8px; background: white; padding: 7px; font: inherit; color: #192640; }
+.message-bubble.urgent-message { background: #fff5e7; border-color: #ebd0aa; }
+.urgent-message > span { color: #804211; }
+.message-bubble .button { margin-top: 5px; justify-self: start; }
+.delivery-list { display: grid; list-style: none; padding: 0; margin: 5px 0; font-size: 12px; }
+.delivery-list li { display: flex; align-items: center; justify-content: space-between; gap: 9px; padding: 7px 0; border-top: 1px solid #cbd5e2; }
+.delivery-list li span { display: inline-flex; align-items: center; gap: 5px; }
+.delivery-list li strong { text-align: right; }
+.drill-controls { padding: 0 15px 14px; }
+.drill-controls p { font-size: 12px; color: var(--muted); margin-top: 5px; }
+.caregiver-prompt { position: fixed; z-index: 5; bottom: 18px; right: 18px; width: min(390px, calc(100vw - 36px)); padding: 13px; background: #fff; border: 1px solid #bac9ec; border-left: 4px solid var(--accent); border-radius: 11px; box-shadow: 0 7px 25px #24355530; }
+.caregiver-prompt.urgent { border-left-color: #b55b17; }
+.prompt-heading, .prompt-actions { display: flex; align-items: center; gap: 8px; }
+.prompt-heading { justify-content: space-between; font-size: 14px; }
+.prompt-heading .button { min-height: 30px; padding: 2px 9px; font-size: 17px; }
+.caregiver-prompt p { margin-top: 6px; font-size: 13px; line-height: 1.45; }
+.prompt-actions { flex-wrap: wrap; margin-top: 10px; }
+.prompt-actions a { text-decoration: none; }
+.prompt-receipts { display: grid; gap: 3px; list-style: none; margin: 8px 0 0; padding: 6px 8px; border-radius: 8px; background: var(--inset); color: var(--muted); font-size: 12px; }
+.prompt-receipts li { display: flex; align-items: center; gap: 5px; }
 .diary-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px 12px; padding: 0 16px 13px; }
 .diary-grid div { border-top: 1px solid var(--line); padding-top: 7px; }
 .diary-grid dd { font-size: 13px; margin-top: 2px; }
